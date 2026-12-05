@@ -1,0 +1,47 @@
+# 対面活動自動化 bot
+
+運営メンバー間の対面活動の日程調整と通知を自動化するためのモノレポです。React Router のビルド成果物を Workers Static Assets で配信し、FastAPI を Python Workers 上で動かします。データベースは Cloudflare D1 です。
+
+## 開発に必要なもの
+
+- Node.js 22.12 以上と npm
+- Python 3.13 以上と uv 0.13.4 以上
+
+## ローカル Worker の起動
+
+リポジトリのルートから実行します。Worker が `frontend/build/client` を配信するため、フロントエンドを更新したときは再ビルドします。
+
+```sh
+(cd frontend && npm ci && npm run build)
+cd backend
+uv sync --locked
+uv run --locked pywrangler dev --local
+```
+
+ローカル D1 は Wrangler が用意します。`backend/wrangler.jsonc` の `database_id` はローカル用の仮 ID です。本番へデプロイするときは Cloudflare で作成した D1 の ID に置き換えます。 [D1 のローカル開発](https://developers.cloudflare.com/d1/best-practices/local-development/)
+
+## 起動と D1 接続の確認
+
+| URL | 確認内容 |
+| --- | --- |
+| `http://127.0.0.1:8787/` | 「対面活動自動化 bot」の初期画面が表示される |
+| `http://127.0.0.1:8787/docs` | Swagger UI で API を試せる |
+| `http://127.0.0.1:8787/openapi.json` | OpenAPI 仕様を取得できる |
+| `http://127.0.0.1:8787/health` | API が `{"status":"ok"}` を返す |
+| `http://127.0.0.1:8787/health/db` | Worker が D1 に `SELECT 1` を実行し、`{"status":"ok"}` を返す |
+
+ブラウザーの開発者ツールの **Application** タブで、**Manifest** にアプリ名が表示され、**Service Workers** で `/sw.js` が有効になっていることを確認します。
+
+ローカル D1 に直接問い合わせるには、別のターミナルで `backend/` から実行します。
+
+```sh
+uv run --locked pywrangler d1 execute circle-battle-team-a-db --local --command "SELECT 1 AS healthy;"
+```
+
+フロントエンド単体で開発するときは `frontend/` で `npm run dev` を使えます。型チェックとビルドは `npm run typecheck` と `npm run build` で実行します。
+
+## Cron Triggers と Web Push の設定
+
+- **Cron Triggers** は `backend/wrangler.jsonc` の `triggers.crons` が空の初期設定です。日程調整ジョブの実装時に、Python Worker のスケジュール処理と UTC の cron 式を追加します。日程調整の締切は日本時間（`Asia/Tokyo`）で判定します。 [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+- **Web Push** は `backend/.dev.vars.example` に VAPID の公開鍵・秘密鍵・連絡先の変数名を用意しています。通知送信を実装する段階で、送信用 TypeScript Worker と Service Binding を設定し、VAPID 秘密鍵は送信側の Worker Secret に登録します。スマートフォンでの検証は HTTPS で行い、iPhone ではホーム画面に追加したアプリを起動します。 [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [iPhone の Web Push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
