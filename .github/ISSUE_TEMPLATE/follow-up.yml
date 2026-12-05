@@ -1,0 +1,18 @@
+name: 残タスク
+description: 既存の Issue や PR から残った作業を記録する
+title: "[残タスク] "
+body:
+  - type: input
+    id: source
+    attributes:
+      label: 元の Issue・PR
+      placeholder: "#123 または PR の URL"
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: 残っている作業と完了条件
+      description: 何が残っていて、何を確認できたら完了かを書いてください。
+    validations:
+      required: true

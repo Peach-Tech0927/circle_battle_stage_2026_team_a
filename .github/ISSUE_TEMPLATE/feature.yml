@@ -1,0 +1,34 @@
+name: 機能追加
+description: 新しい機能や画面を提案する
+title: "[機能追加] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 背景・目的
+      description: 誰が何をできるようにしたいか、理由と合わせて書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了条件
+      description: 完成したと判断できる状態を箇条書きで書いてください。
+      placeholder: 一覧画面から確定した対面活動の日程を確認できる。
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 対象（任意）
+      options:
+        - フロントエンド
+        - バックエンド
+        - 両方
+        - 開発環境・CI
+        - 未定
+  - type: textarea
+    id: references
+    attributes:
+      label: 関連資料・補足（任意）
+      description: 画面案、関連 Issue、実装案などがあれば書いてください。

@@ -1,0 +1,25 @@
+name: 不具合報告
+description: 使っていて見つけた不具合を報告する
+title: "[不具合] "
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 実際に起きたことと期待した動作
+      placeholder: |
+        実際に起きたこと
+        期待していた動作
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 発生した画面・API と操作
+      description: 再現手順が分からない場合は、発生したときの操作や条件を書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 発生環境・添付（任意）
+      description: ブラウザー、ローカルか共有環境か、画像やエラー文などを分かる範囲で添えてください。
