@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Outlet, Scripts } from "react-router";
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -8,6 +8,9 @@ export function Layout({ children }: { children: ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>対面活動自動化 bot</title>
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="icon" href="/icon-192.png" />
+        <link rel="apple-touch-icon" href="/icon-192.png" />
       </head>
       <body>
         {children}
@@ -22,5 +25,13 @@ export function HydrateFallback() {
 }
 
 export default function App() {
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+        console.error("Service Worker の登録に失敗しました", error);
+      });
+    }
+  }, []);
+
   return <Outlet />;
 }
