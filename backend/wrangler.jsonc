@@ -16,5 +16,13 @@
       "/openapi.json",
       "/redoc"
     ]
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "circle-battle-team-a-db",
+      // 本番へデプロイする際は作成した D1 の ID を指定します。
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
 }
