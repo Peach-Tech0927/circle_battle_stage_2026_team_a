@@ -1,8 +1,12 @@
+import events_get
+
 from fastapi import FastAPI, HTTPException, Request
 from workers import asgi
 
 app = FastAPI(title="対面活動自動化 bot")
 Default = asgi.entrypoint(app)
+
+app.include_router(events_get.router) 
 
 
 @app.get("/health")
