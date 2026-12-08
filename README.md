@@ -15,10 +15,13 @@
 (cd frontend && npm ci && npm run build)
 cd backend
 uv sync --locked
+uv run --locked pywrangler d1 migrations apply circle-battle-team-a-db --local
 uv run --locked pywrangler dev --local
 ```
 
-ローカル D1 は Wrangler が用意します。`backend/wrangler.jsonc` の `database_id` はローカル用の仮 ID です。本番へデプロイするときは Cloudflare で作成した D1 の ID に置き換えます。 [D1 のローカル開発](https://developers.cloudflare.com/d1/best-practices/local-development/)
+ローカル D1 は Wrangler が用意します。テーブルは `backend/migrations/` の SQL で作成します。マイグレーションを追加したときは `d1 migrations apply` を再実行します。本番の D1 には `--local` の代わりに `--remote` を付けて適用します。 [D1 のマイグレーション](https://developers.cloudflare.com/d1/reference/migrations/)
+
+`backend/wrangler.jsonc` の `database_id` はローカル用の仮 ID です。本番へデプロイするときは Cloudflare で作成した D1 の ID に置き換えます。 [D1 のローカル開発](https://developers.cloudflare.com/d1/best-practices/local-development/)
 
 ## 起動と D1 接続の確認
 
@@ -29,6 +32,7 @@ uv run --locked pywrangler dev --local
 | `http://127.0.0.1:8787/openapi.json` | OpenAPI 仕様を取得できる |
 | `http://127.0.0.1:8787/health` | API が `{"status":"ok"}` を返す |
 | `http://127.0.0.1:8787/health/db` | Worker が D1 に `SELECT 1` を実行し、`{"status":"ok"}` を返す |
+| `http://127.0.0.1:8787/docs` の `POST /api/schedules` | 予定を登録すると 201 と登録内容が返る |
 
 ブラウザーの開発者ツールの **Application** タブで、**Manifest** にアプリ名が表示され、**Service Workers** で `/sw.js` が有効になっていることを確認します。
 
