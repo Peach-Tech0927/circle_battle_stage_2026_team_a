@@ -1,7 +1,10 @@
 from fastapi import FastAPI, HTTPException, Request
 from workers import asgi
 
+from schedules import router as schedules_router
+
 app = FastAPI(title="対面活動自動化 bot")
+app.include_router(schedules_router)
 Default = asgi.entrypoint(app)
 
 
