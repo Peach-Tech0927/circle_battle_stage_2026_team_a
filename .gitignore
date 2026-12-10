@@ -3,6 +3,7 @@
 **/python_modules/
 frontend/.react-router/
 frontend/build/
+frontend/test-results/
 **/.venv/
 backend/.venv-workers/
 **/__pycache__/

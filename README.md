@@ -42,6 +42,18 @@ uv run --locked pywrangler d1 execute circle-battle-team-a-db --local --command 
 
 フロントエンド単体で開発するときは `frontend/` で `npm run dev` を使えます。型チェックとビルドは `npm run typecheck` と `npm run build` で実行します。
 
+## マージ前の CI
+
+`main` 宛ての PR では、型チェックとビルドの後に、ローカル Worker と D1 を使って API、OpenAPI、マイグレーション、Swagger UI、PWA を確認します。手元で同じテストを実行する手順です。
+
+```sh
+(cd frontend && npm ci && npm run typecheck && npm run build && npx playwright install chromium)
+(cd backend && uv sync --locked && uv run --locked python scripts/check_d1_migrations.py origin/main)
+(cd frontend && npm run test:integration)
+```
+
+マイグレーションテストは毎回空のローカル D1 を作ります。比較先にマイグレーションがある場合は、そのスキーマにデータを保存してから更新し、データが残ることも検証します。Playwright は `127.0.0.1:8788` でテスト用の Worker を起動します。
+
 ## Cron Triggers と Web Push の設定
 
 - **Cron Triggers** は `backend/wrangler.jsonc` の `triggers.crons` が空の初期設定です。日程調整ジョブの実装時に、Python Worker のスケジュール処理と UTC の cron 式を追加します。日程調整の締切は日本時間（`Asia/Tokyo`）で判定します。 [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
