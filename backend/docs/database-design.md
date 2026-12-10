@@ -1,0 +1,192 @@
+# データベース設計
+
+対面活動自動化 bot は運営メンバーの参加可能日を集め、日程が決まった活動を月間一覧に掲載するためのアプリです。Cloudflare D1 には日程調整の回答、掲載済みの予定、共有カレンダーと通知の処理状況を保存します。日程調整と掲載の API は Swagger UI に仕様案として掲載しています。 [API 仕様案](../src/planned_api.py) · [初回マイグレーション](../migrations/0001_initial.sql)
+
+## 回答受付から活動掲載まで
+
+### 回答受付の開始
+
+`POST /api/scheduling` では対象月の調整回、候補日時、受付開始時点の回答対象者をまとめて登録します。調整回は月に1件、候補日時は日本時間で1日1枠です。タイトルと2つの締切はサーバーが設定し、受付開始後も同じ候補日時で回答を集めます。締切と既存の調整回 ID は `GET /api/scheduling/setup` で取得できます。
+
+運営メンバーは Worker が検証した Cloudflare Access の認証情報で特定します。`GET /api/me` は本人のメールアドレスと日程調整の権限を返す仕様です。
+
+### 回答の保存
+
+`PUT /api/scheduling/{cycle_id}/my-response` は、調整回ごとに回答者1人につき1件の回答を保存し、参加できる候補日を選択行として登録する API です。全日程に参加できない人が回答した場合も回答行はあり、選択行が0件なので `available_candidate_ids` は `[]` になります。未回答の場合は回答行がなく、調整回の詳細にある `my_response` は `null` です。
+
+受付開始時点の回答対象者数が `progress.total`、回答行の件数が `progress.submitted` です。複合外部キーで、同じ調整回の回答対象者と候補日に参照先を限定します。
+
+### 集計と掲載
+
+調整回の状態は `collecting`（受付中）から `processing`（集計中）に進みます。集計後の状態は、掲載できる候補日があれば `aggregated`、0件なら `no_match` です。掲載できる候補日については ID と参加可能人数を集計結果に保存します。`no_match` の場合に調整回の詳細 API が返す理由は `no_eligible_candidate` です。
+
+`GET /api/organizer/activity-candidates` は候補日ごとの掲載状況を返します。掲載済みなら `registration_status` は `registered` で、`activity_id` には予定 ID が入ります。未掲載なら `unregistered` で、`activity_id` は `null` です。
+
+`POST /api/organizer/activities` で対面活動を掲載する場合は、集計結果にある `(cycle_id, candidate_id)` を参照し、候補日の日時を開催日時に使います。この組の一意制約が同じ候補日の二重掲載を防ぎます。イベントは入力された開催日と時刻を使います。イベントや候補日を経由しない事前登録の対面活動では両方の列を `NULL` にできます。
+
+## 月間一覧と掲載後の処理
+
+開催日は予定と別のテーブルに保存するため、複数日や月をまたぐイベントも同じ予定 ID で扱えます。月間一覧の `GET /api/activities` は日本時間でその月に開催日がある予定を1件ずつ返し、活動詳細の `GET /api/activities/{activity_id}` は予定の全開催日を返します。月間一覧の注記は `calendar_notes` から日付で取得します。
+
+共有カレンダーの登録状況は開催日ごと、通知ジョブは予定ごとに記録します。通知ジョブの状態は `pending`（待機中）、`sent`（送信済み）、`failed`（失敗）です。共有カレンダーへの連携対象外の予定は `google_calendar: null` となります。複数日にわたる予定では全開催日の登録に成功した時点で `registered` とし、最初の開催日へのリンクを返す案です。
+
+受付開始と予定掲載の POST には `Idempotency-Key` を指定できます。運営メンバー、操作、キーの組でリクエストのハッシュと最初の成功時の応答を保存する設計です。同じキーと内容の再送には保存した応答を返し、内容が異なる場合は `409` と `idempotency_key_reused` を返します。
+
+## テーブル一覧
+
+| テーブル | 保存する内容 |
+| --- | --- |
+| `organizers` | 運営メンバーのメールアドレスと日程調整の権限 |
+| `scheduling_cycles` | 対象月、タイトル、回答締切、自動調整期限、調整の状態 |
+| `scheduling_candidates` | 調整回で提示した日付、開始・終了時刻、会場 |
+| `scheduling_cycle_members` | 調整回ごとの回答対象者 |
+| `scheduling_responses` | 調整回ごとの回答者と回答日時 |
+| `scheduling_response_choices` | 回答者が参加できると答えた候補日 |
+| `scheduling_candidate_results` | 掲載できる候補日と集計時点の参加可能人数 |
+| `activities` | 掲載済みの対面活動・イベントと案内、対面活動の掲載元 |
+| `activity_occurrences` | 予定ごとの開催日と開始・終了時刻 |
+| `calendar_notes` | 月間一覧に表示する日付ごとの注記 |
+| `api_idempotency_keys` | 再送キー、リクエストのハッシュ、成功時の HTTP ステータスと応答本文 |
+| `calendar_event_syncs` | 開催日ごとの共有カレンダーの予定 ID、登録状況、再試行情報 |
+| `activity_notification_jobs` | 予定ごとの通知状況と再試行情報 |
+
+## ER図
+
+図中の `PK` は主キー、`FK` は外部キー、`UK` は一意キーを表します。複数の列に `PK` が付いている場合は、その列の組が主キーです。`calendar_notes` は日付単位の注記を保存する独立したテーブルです。
+
+```mermaid
+erDiagram
+    direction TB
+
+    organizers {
+        TEXT id PK
+        TEXT email UK
+        INTEGER access_scheduling
+    }
+
+    schedulingCycles["scheduling_cycles"] {
+        TEXT id PK
+        TEXT target_month UK
+        TEXT title
+        TEXT status
+        TEXT answer_deadline_at
+        TEXT decision_deadline_at
+    }
+
+    schedulingCandidates["scheduling_candidates"] {
+        TEXT cycle_id PK, FK
+        TEXT id PK
+        TEXT local_date "UNIQUE (cycle_id, local_date)"
+        TEXT starts_at
+        TEXT ends_at
+        TEXT location_json "NULL 可"
+    }
+
+    schedulingCycleMembers["scheduling_cycle_members"] {
+        TEXT cycle_id PK, FK
+        TEXT organizer_id PK, FK
+    }
+
+    schedulingResponses["scheduling_responses"] {
+        TEXT cycle_id PK, FK
+        TEXT organizer_id PK, FK
+        TEXT submitted_at
+    }
+
+    schedulingResponseChoices["scheduling_response_choices"] {
+        TEXT cycle_id PK, FK
+        TEXT organizer_id PK, FK
+        TEXT candidate_id PK, FK
+    }
+
+    schedulingCandidateResults["scheduling_candidate_results"] {
+        TEXT cycle_id PK, FK
+        TEXT candidate_id PK, FK
+        INTEGER available_count
+    }
+
+    activities {
+        TEXT id PK
+        TEXT kind
+        TEXT title
+        TEXT status
+        TEXT description "NULL 可"
+        TEXT participant_note "NULL 可"
+        TEXT location_json "NULL 可"
+        TEXT official_event_url "NULL 可"
+        TEXT cycle_id FK "NULL 可"
+        TEXT candidate_id FK "NULL 可・UNIQUE (cycle_id, candidate_id)"
+    }
+
+    activityOccurrences["activity_occurrences"] {
+        TEXT id PK
+        TEXT activity_id FK
+        TEXT local_date
+        TEXT starts_at "NULL 可"
+        TEXT ends_at "NULL 可"
+    }
+
+    calendarNotes["calendar_notes"] {
+        TEXT local_date PK
+        TEXT label PK
+    }
+
+    apiIdempotencyKeys["api_idempotency_keys"] {
+        TEXT organizer_id PK, FK
+        TEXT operation PK
+        TEXT key PK
+        TEXT request_hash
+        INTEGER response_status
+        TEXT response_json
+    }
+
+    calendarEventSyncs["calendar_event_syncs"] {
+        TEXT occurrence_id PK, FK
+        TEXT status
+        TEXT google_event_id UK
+        TEXT event_url "NULL 可"
+        INTEGER attempt_count
+        TEXT next_attempt_at "NULL 可"
+    }
+
+    activityNotificationJobs["activity_notification_jobs"] {
+        TEXT activity_id PK, FK
+        TEXT status
+        INTEGER attempt_count
+        TEXT next_attempt_at "NULL 可"
+    }
+
+    organizers ||--o{ schedulingCycleMembers : "回答対象になる"
+    organizers ||--o{ apiIdempotencyKeys : "再送キーを使う"
+    schedulingCycles ||--|{ schedulingCandidates : "候補日を持つ"
+    schedulingCycles ||--o{ schedulingCycleMembers : "回答対象者を持つ"
+    schedulingCycleMembers ||--o| schedulingResponses : "回答する"
+    schedulingResponses ||--o{ schedulingResponseChoices : "参加可能日を持つ"
+    schedulingCandidates ||--o{ schedulingResponseChoices : "回答で選択される"
+    schedulingCandidates ||--o| schedulingCandidateResults : "掲載候補になる"
+    schedulingCandidateResults |o..o| activities : "掲載元になる"
+    activities ||..|{ activityOccurrences : "開催日を持つ"
+    activities ||--o| activityNotificationJobs : "通知ジョブを持つ"
+    activityOccurrences ||--o| calendarEventSyncs : "共有カレンダーと連携する"
+```
+
+## 初回マイグレーション
+
+初回マイグレーションで13テーブルを作成します。各テーブルは `STRICT` とし、必須列に `NOT NULL` を指定しています。日時は固定桁の UTC 文字列、開催日や候補日は日本時間の `YYYY-MM-DD` として扱う設計です。 [マイグレーション SQL](../migrations/0001_initial.sql)
+
+| インデックスの対象 | 用途 |
+| --- | --- |
+| `activity_occurrences(local_date, activity_id)` | 開催日の範囲で月間一覧を検索 |
+| `activity_occurrences(activity_id, local_date)` | 活動詳細で予定ごとの開催日を取得 |
+| `scheduling_response_choices(cycle_id, candidate_id)` | 調整回の候補日ごとに参加可能人数を集計 |
+
+ローカル D1 に適用する場合は `backend/` で次のコマンドを実行します。開発環境の準備はルートの README に記載しています。 [README](../../README.md)
+
+```sh
+uv run --locked pywrangler d1 migrations apply circle-battle-team-a-db --local
+```
+
+## 仕様案で未確定の項目
+
+- 候補日を掲載対象とする参加可能人数の条件と、締切時点の未回答者の扱い。
+- 時刻が未定の開催日を共有カレンダーに終日予定として登録するかどうか。

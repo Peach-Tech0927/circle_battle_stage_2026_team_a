@@ -25,10 +25,12 @@ uv run --locked pywrangler dev --local
 | URL | 確認内容 |
 | --- | --- |
 | `http://127.0.0.1:8787/` | 「対面活動自動化 bot」の初期画面が表示される |
-| `http://127.0.0.1:8787/docs` | Swagger UI で API を試せる |
+| `http://127.0.0.1:8787/docs` | Swagger UI で API の仕様案を確認し、実装済みのヘルスチェックを試せる |
 | `http://127.0.0.1:8787/openapi.json` | OpenAPI 仕様を取得できる |
 | `http://127.0.0.1:8787/health` | API が `{"status":"ok"}` を返す |
 | `http://127.0.0.1:8787/health/db` | Worker が D1 に `SELECT 1` を実行し、`{"status":"ok"}` を返す |
+
+Swagger UI の「仕様案」には、将来の API の入力項目・レスポンス例・認証条件を掲載しています。ローカルで仕様案のパスを呼び出すと `404` が返ります。
 
 ブラウザーの開発者ツールの **Application** タブで、**Manifest** にアプリ名が表示され、**Service Workers** で `/sw.js` が有効になっていることを確認します。
 
