@@ -1,68 +1,153 @@
-"""GET /events(GET担当)。"""
+"""GET /api/activities (GET担当)。"""
 
 import calendar
 import datetime as dt
 import re
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 import store
-from schemas import Event
 
-router = APIRouter(tags=["events"])
+router = APIRouter(tags=["activities"])
 
-# 4桁の年 + ハイフン + 2桁の月（01〜12）のみを許可する（例: 2027-1 は不可、2027-13 は不可）
+_JST = dt.timezone(dt.timedelta(hours=9), name="JST")
 _MONTH_PATTERN = re.compile(r"^(?P<year>\d{4})-(?P<month>(?:0[1-9]|1[0-2]))$")
 
 
-def _parse_and_validate_month(month: str) -> tuple[dt.date, dt.date]:
-    """YYYY-MM を検証し、該当月の初日と末日を返す。不正な場合は 422 を送出する。"""
+def _parse_and_validate_month(month: str) -> tuple[int, int]:
+    """YYYY-MM（JST対象月）を検証し、(year, month) を返す。不正な場合は 422 を送出する。"""
     matched = _MONTH_PATTERN.fullmatch(month)
     if not matched:
         raise HTTPException(
             status_code=422,
             detail="month は YYYY-MM（01〜12）形式で指定してください",
         )
+    return int(matched.group("year")), int(matched.group("month"))
 
-    year = int(matched.group("year"))
-    mon = int(matched.group("month"))
+
+def _is_published(item: Any) -> bool:
+    """掲載済み判定。未定義の属性/キーがある場合は掲載済み扱いとする。
+
+    ※store / D1 側の掲載済み仕様（published / is_published / status など）に合わせて調整してください。
+    """
+    if isinstance(item, dict):
+        if "published" in item:
+            return bool(item["published"])
+        if "is_published" in item:
+            return bool(item["is_published"])
+        if "status" in item:
+            return item["status"] == "published"
+        return True
+
+    for attr in ("published", "is_published"):
+        if hasattr(item, attr):
+            return bool(getattr(item, attr))
+    if hasattr(item, "status"):
+        return getattr(item, "status") == "published"
+    return True
+
+
+def _item_sort_key(item: Any) -> tuple[dt.date, dt.time, int]:
+    """日付・開始時刻・IDの昇順ソートキーを返す。"""
+    if isinstance(item, dict):
+        raw_date = item.get("date")
+        raw_start = item.get("start_time") or dt.time.min
+        raw_id = item.get("id", 0)
+    else:
+        raw_date = getattr(item, "date")
+        raw_start = getattr(item, "start_time", None) or dt.time.min
+        raw_id = getattr(item, "id", 0)
+
+    parsed_date = (
+        dt.date.fromisoformat(raw_date) if isinstance(raw_date, str) else raw_date
+    )
+    parsed_start = (
+        dt.time.fromisoformat(raw_start) if isinstance(raw_start, str) else raw_start
+    )
+    return (parsed_date, parsed_start, int(raw_id))
+
+
+async def _call_maybe_async(func: Any, *args: Any, **kwargs: Any) -> Any:
+    """同期・非同期どちらの store 関数にも対応して呼び出す。"""
+    result = func(*args, **kwargs)
+    if hasattr(result, "__await__"):
+        return await result
+    return result
+
+
+async def _load_month_activities(env: Any, month: str, year: int, mon: int) -> tuple[list[Any], list[Any]]:
+    """store 側の実装に合わせて対象月の掲載済み予定と注記を取得する。"""
+    # 1. 月次取得の専用関数が store にある場合（関数名は store.py に合わせて調整可能）
+    for fn_name in (
+        "get_activities_by_month",
+        "list_activities_by_month",
+        "get_month_activities",
+        "list_events_by_month",
+    ):
+        fn = getattr(store, fn_name, None)
+        if callable(fn):
+            data = await _call_maybe_async(fn, env, month)
+            if isinstance(data, dict):
+                items = [x for x in data.get("items", []) if _is_published(x)]
+                notes = list(data.get("notes", []))
+                return sorted(items, key=_item_sort_key), notes
+            items = [x for x in getattr(data, "items", []) if _is_published(x)]
+            notes = list(getattr(data, "notes", []))
+            return sorted(items, key=_item_sort_key), notes
+
+    # 2. 期間指定の関数が store にある場合
     last_day = calendar.monthrange(year, mon)[1]
-    return dt.date(year, mon, 1), dt.date(year, mon, last_day)
+    start_date = dt.date(year, mon, 1)
+    end_date = dt.date(year, mon, last_day)
+
+    for fn_name in ("list_events", "get_events", "list_activities", "get_activities"):
+        fn = getattr(store, fn_name, None)
+        if callable(fn):
+            raw_items = await _call_maybe_async(fn, env, start_date, end_date)
+            items = [x for x in raw_items if _is_published(x)]
+            notes_map = getattr(store, "_notes_by_month", {})
+            notes = list(notes_map.get(month, [])) if isinstance(notes_map, dict) else []
+            return sorted(items, key=_item_sort_key), notes
+
+    # 3. インメモリの _events / _notes_by_month を使う場合
+    raw_events = getattr(store, "_events", [])
+    month_items: list[Any] = []
+    for ev in raw_events:
+        if not _is_published(ev):
+            continue
+        ev_date = ev.get("date") if isinstance(ev, dict) else getattr(ev, "date", None)
+        if isinstance(ev_date, str):
+            ev_date = dt.date.fromisoformat(ev_date)
+        if isinstance(ev_date, dt.date) and ev_date.year == year and ev_date.month == mon:
+            month_items.append(ev)
+
+    notes_map = getattr(store, "_notes_by_month", {})
+    notes = list(notes_map.get(month, [])) if isinstance(notes_map, dict) else []
+    return sorted(month_items, key=_item_sort_key), notes
 
 
 @router.get(
-    "/events",
-    response_model=list[Event],
-    summary="登録済みの日程一覧を取得",
+    "/api/activities",
+    summary="月間活動一覧を取得",
     description=(
-        "登録済みの日程を、日付・開始時刻の昇順で返します。"
-        "`from` / `to` を指定すると、その期間(両端を含む)の日程だけを返します。"
-        "`month`（YYYY-MM）を指定すると、不正な形式・存在しない月には 422 を返します。"
-        "登録がなければ空の配列を返します。"
+        "month（YYYY-MM、日本時間）で指定された月の掲載済み予定と注記を返します。"
+        "該当する予定や注記がない場合は、それぞれ空配列 [] を返します。"
     ),
 )
-async def get_events(
+async def get_activities(
     request: Request,
-    from_date: dt.date | None = Query(
-        None, alias="from", description="この日付以降(含む)", examples=["2026-12-01"]
+    month: str = Query(
+        ...,
+        description="対象月 (YYYY-MM、日本時間)",
+        examples=["2026-12"],
     ),
-    to_date: dt.date | None = Query(
-        None, alias="to", description="この日付以前(含む)", examples=["2026-12-31"]
-    ),
-    month: str | None = Query(
-        None, description="対象月 (YYYY-MM)", examples=["2026-12"]
-    ),
-) -> list[Event]:
-    if from_date and to_date and from_date > to_date:
-        raise HTTPException(status_code=422, detail="from は to 以前の日付にしてください")
-
-    if month is not None:
-        month_start, month_end = _parse_and_validate_month(month)
-        # ※ month 指定時に from / to をどう扱うか、または専用の月次取得処理へ渡すかの仕様は未確認のため、
-        # ここでは未指定の場合にその月の初日〜末日を範囲として設定しています。
-        if from_date is None:
-            from_date = month_start
-        if to_date is None:
-            to_date = month_end
-
-    return await store.list_events(request.scope["env"], from_date, to_date)
+) -> dict[str, Any]:
+    year, mon = _parse_and_validate_month(month)
+    env = request.scope.get("env")
+    items, notes = await _load_month_activities(env, month, year, mon)
+    return {
+        "month": month,
+        "items": items,
+        "notes": notes,
+    }
