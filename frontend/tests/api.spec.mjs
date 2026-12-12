@@ -3,7 +3,6 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 
 const plannedOperations = [
-  ["get", "/api/activities", 200, [422]],
   ["get", "/api/activities/{activity_id}", 200, [404]],
   ["get", "/api/me", 200, [401, 403]],
   ["get", "/api/scheduling", 200, [401, 403, 422]],
@@ -36,13 +35,37 @@ test("Worker rejects unsupported methods and unknown API paths", async ({ reques
   expect(await unknown.json()).toEqual({ detail: "Not Found" });
 });
 
-test("OpenAPI documents the planned operations and schema-valid examples", async ({ request }) => {
+test("GET /api/activities returns the requested month", async ({ request }) => {
+  const month = "2027-01";
+  const response = await request.get("/api/activities", { params: { month } });
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ month, items: [], notes: [] });
+});
+
+test("GET /api/activities rejects a missing or invalid month", async ({ request }) => {
+  const missingMonth = await request.get("/api/activities");
+  expect(missingMonth.status()).toBe(422);
+
+  for (const month of ["2027-00", "2027-13", "2027-1"]) {
+    const response = await request.get("/api/activities", { params: { month } });
+    expect(response.status(), month).toBe(422);
+  }
+});
+
+test("OpenAPI documents implemented routes and validates planned examples", async ({ request }) => {
   const response = await request.get("/openapi.json");
   expect(response.status()).toBe(200);
   const document = await response.json();
   expect(document.openapi).toMatch(/^3\.1\./);
   expect(document.paths["/health"].get.responses["200"]).toBeDefined();
   expect(document.paths["/health/db"].get.responses["200"]).toBeDefined();
+
+  const activityList = document.paths["/api/activities"].get;
+  const month = activityList.parameters.find(({ name }) => name === "month");
+  expect(month).toMatchObject({ in: "query", required: true, schema: { type: "string" } });
+  expect(activityList.responses["200"]).toBeDefined();
+  expect(activityList.responses["422"]).toBeDefined();
+
   expect(document.components.securitySchemes.CloudflareAccess).toMatchObject({
     type: "apiKey",
     in: "cookie",
@@ -55,16 +78,6 @@ test("OpenAPI documents the planned operations and schema-valid examples", async
     .flatMap(Object.values)
     .filter((operation) => operation?.["x-implementation-status"] === "planned");
   expect(documentedPlans).toHaveLength(plannedOperations.length);
-
-  const month = document.paths["/api/activities"].get.parameters.find(({ name }) => name === "month");
-  expect(month).toMatchObject({ in: "query", required: true });
-  const validateMonth = ajv.compile(month.schema);
-  for (const value of ["2027-01", "2027-12"]) {
-    expect(validateMonth(value), value).toBe(true);
-  }
-  for (const value of ["2027-00", "2027-13", "2027-1"]) {
-    expect(validateMonth(value), value).toBe(false);
-  }
 
   for (const [method, path, success, errors] of plannedOperations) {
     const label = `${method.toUpperCase()} ${path}`;

@@ -1,3 +1,5 @@
+import events_get
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
 from workers import asgi
@@ -7,6 +9,8 @@ app = FastAPI(
     description="「仕様案」と表示された操作は API の設計資料です。現在はヘルスチェックを実行できます。",
 )
 Default = asgi.entrypoint(app)
+
+app.include_router(events_get.router) 
 
 
 @app.get("/health")
