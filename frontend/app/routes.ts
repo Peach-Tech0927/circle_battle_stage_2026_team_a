@@ -4,4 +4,5 @@ export default [
   index("home.tsx"),
   route("check", "check.tsx"),
   route("adjust", "adjust.tsx"),
+  route("register", "register.tsx"),
 ] satisfies RouteConfig;
